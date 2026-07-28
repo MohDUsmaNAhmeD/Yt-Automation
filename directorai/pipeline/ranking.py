@@ -29,9 +29,11 @@ class RankingService:
             "review", "vlog", "podcast", "unboxing", "talking", "thoughts", "opinion",
             "interview", "reaction", "commentary", "explained", "explaining",
             "host", "presenter", "anchor", "journalist", "reporter",
-            # channel-branding patterns common on YouTube
-            "warrior", "hunter", "hunters", "show", "series", "episode", "ep",
-            "channel", "subscribe",
+            # NOTE: channel-branding tokens ("warrior", "hunter", "show",
+            # "series", "episode", "ep", "channel", "subscribe") were removed
+            # along with the YouTube plugin. On licensed stock libraries those
+            # words appear in legitimate B-roll titles, so penalising them
+            # rejected good footage.
             # person-speaking framing
             "man talking", "woman talking", "person speaking", "expert talking",
         }

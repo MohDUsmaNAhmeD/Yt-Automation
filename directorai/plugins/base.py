@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 class ISourcePlugin(ABC):
     """
-    Abstract interface for all video source plugins (Pexels, YouTube, etc.).
+    Abstract interface for all video source plugins (Pexels, Pixabay, etc.).
     Upholds the Open/Closed Principle.
     """
     

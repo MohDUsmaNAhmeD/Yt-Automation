@@ -30,7 +30,7 @@ class ResearchAgent:
         The goal is "Progressive Searching": if the exact scene isn't found, we fall back to the primary subject, then the secondary subject, and finally a generic setting.
         
         Rules:
-        1. Queries should be optimized for stock video platforms like Pexels, Pixabay, or YouTube.
+        1. Queries should be optimized for licensed stock and archive libraries: Pexels, Pixabay, Wikimedia Commons, and the Internet Archive.
         2. CRITICAL: The `query_text` MUST be extremely short (1-4 words maximum). Never use full sentences or long descriptions.
         3. Do not include camera instructions (e.g., 'drone shot', 'slow motion', 'medium underwater shot') in the main query_text, as stock sites often fail on those. Extract only the literal subjects.
         4. CRITICAL: The `keywords` array MUST contain literal, physical visual descriptors (e.g., "orca", "shark", "ocean") extracted from the visual concept. Do not use abstract emotions like "tension" or "fear". The Ranking Service relies on these keywords to score visual relevance.

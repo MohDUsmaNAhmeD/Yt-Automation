@@ -3,7 +3,6 @@ import os
 import logging
 from typing import List, Dict, Optional, Callable
 import aiohttp
-import yt_dlp
 
 from directorai.core.models import VideoCandidate
 from directorai.infrastructure.config import get_settings
@@ -32,8 +31,9 @@ class DownloadManager:
         self.progress_callback = progress_callback
 
         # Per-source-id locks: prevents two coroutines from downloading the
-        # same source video at the same time (fixes WinError 32 on yt-dlp
-        # .part file rename when two beats select identical source videos).
+        # same source video at the same time. Without this, two beats that
+        # select identical source videos would interleave writes to the same
+        # cache path and corrupt it.
         self._source_locks: Dict[str, asyncio.Lock] = {}
         self._source_locks_mutex = asyncio.Lock()
 
@@ -82,47 +82,6 @@ class DownloadManager:
                             pct = int(downloaded / total * 100)
                             await self.progress_callback("download_progress", {"percent": pct, "path": dest_path})
 
-    async def _download_youtube(self, url: str, dest_path: str, candidate: 'VideoCandidate'):
-        """Downloads via YouTubePlugin with rate-limiting, retries, and caching."""
-        from directorai.plugins.youtube import YouTubePlugin
-
-        loop = asyncio.get_running_loop()
-
-        def ytdl_hook(d):
-            if d["status"] == "downloading" and self.progress_callback:
-                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-                downloaded = d.get("downloaded_bytes", 0)
-                speed = d.get("speed") or 0
-                eta = d.get("eta") or 0
-                pct = int(downloaded / total * 100) if total > 0 else 0
-                total_mb = round(total / (1024 * 1024), 1) if total else 0
-                speed_kb = round(speed / 1024, 1) if speed else 0
-                asyncio.run_coroutine_threadsafe(
-                    self.progress_callback("download_progress", {
-                        "candidate_id": candidate.id,
-                        "title": candidate.title,
-                        "percent": pct,
-                        "total_mb": total_mb,
-                        "speed_kbs": speed_kb,
-                        "eta_seconds": eta,
-                        "status": "downloading"
-                    }),
-                    loop
-                )
-            elif d["status"] == "finished" and self.progress_callback:
-                asyncio.run_coroutine_threadsafe(
-                    self.progress_callback("download_progress", {
-                        "candidate_id": candidate.id,
-                        "title": candidate.title,
-                        "percent": 100,
-                        "status": "merging"
-                    }),
-                    loop
-                )
-
-        yt_plugin = YouTubePlugin()
-        await yt_plugin.download_youtube(url, dest_path, candidate, ytdl_hook=ytdl_hook)
-
     async def _process_download(self, candidate: VideoCandidate) -> Optional[str]:
         """
         Downloads a single candidate behind a per-source-id lock.
@@ -163,12 +122,14 @@ class DownloadManager:
 
             for attempt in range(max_retries):
                 try:
-                    if candidate.source_name in ("youtube", "internet_archive"):
-                        await self._download_youtube(candidate.url, dest_path, candidate)
-                    elif candidate.download_url:
+                    if candidate.download_url:
                         await self._download_http_with_resume(candidate.download_url, dest_path)
                     else:
-                        logger.error(f"Cannot download {candidate.id}: no download_url and not a yt-dlp source.")
+                        logger.error(
+                            f"Cannot download {candidate.id} ({candidate.source_name}): "
+                            "no download_url. Every source plugin must resolve a direct "
+                            "file URL during search."
+                        )
                         if self.progress_callback:
                             await self.progress_callback("download_progress", {
                                 "candidate_id": candidate.id,

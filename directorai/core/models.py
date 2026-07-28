@@ -37,7 +37,7 @@ class SearchQuery(BaseModel):
 class VideoCandidate(BaseModel):
     """A candidate video returned by a search source plugin."""
     id: str
-    source_name: str = Field(description="e.g., 'pexels', 'youtube'")
+    source_name: str = Field(description="e.g., 'pexels', 'internet_archive'")
     source_id: str = Field(description="The ID provided by the source")
     query_id: str
     title: str

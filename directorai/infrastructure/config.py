@@ -11,7 +11,6 @@ class Settings(BaseSettings):
     # Plugin API Keys
     pexels_api_key: str = Field(default="", description="API key for Pexels")
     pixabay_api_key: str = Field(default="", description="API key for Pixabay")
-    youtube_data_api_key: str = Field(default="", description="API key for YouTube Data API")
     
     # Project Settings
     workspace_dir: str = Field(

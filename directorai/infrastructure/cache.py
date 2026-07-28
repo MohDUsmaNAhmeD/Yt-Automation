@@ -6,7 +6,7 @@ from directorai.infrastructure.config import get_settings
 
 class LocalFileCache:
     """
-    A simple file-based cache for storing API responses (e.g., Mistral, YouTube).
+    A simple file-based cache for storing API responses (e.g., Mistral, Pexels).
     Prevents redundant network calls during development and retries.
     """
     def __init__(self, cache_dir: str = None):

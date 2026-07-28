@@ -42,13 +42,11 @@ class ProjectBrain:
         # Register production plugins
         from directorai.plugins.pexels import PexelsPlugin
         from directorai.plugins.pixabay import PixabayPlugin
-        from directorai.plugins.youtube import YouTubePlugin
         from directorai.plugins.wikimedia import WikimediaPlugin
         from directorai.plugins.internet_archive import InternetArchivePlugin
         
         self.plugin_manager.register(PexelsPlugin())
         self.plugin_manager.register(PixabayPlugin())
-        self.plugin_manager.register(YouTubePlugin())
         self.plugin_manager.register(WikimediaPlugin())
         self.plugin_manager.register(InternetArchivePlugin())
         
