@@ -1,7 +1,9 @@
 from typing import List, Optional, Dict
 import logging
-import hashlib
 import numpy as np
+import io
+import imagehash
+from PIL import Image
 
 from directorai.core.models import VideoCandidate, SearchQuery, Beat
 from directorai.agents.mistral_client import MistralClient
@@ -61,20 +63,38 @@ class RankingService:
             return set()
         return set(text.lower().replace(',', '').replace('.', '').replace(':', '').replace('|', '').replace('-', ' ').split())
 
-    def _get_dhash(self, url: str) -> Optional[str]:
+    def _get_dhash(self, thumbnail_url: str) -> Optional[str]:
         """
-        Attempts to compute a perceptual hash of the thumbnail URL.
-        This is a simple approximation: in production, you'd download the actual
-        frame and compute a real dhash. Here we hash the URL for dedup purposes.
+        Downloads the thumbnail URL and computes a real perceptual (d-hash).
+        Returns the hash string for comparison. Cached to avoid re-downloading.
+        Falls back gracefully if the URL is unreachable or not a valid image.
         """
+        if not thumbnail_url:
+            return None
+        
         try:
-            if not url:
-                return None
-            # Use URL path as a proxy. Real implementation would download and hash the image.
-            dhash = hashlib.md5(url.encode()).hexdigest()[:16]
-            return dhash
+            # Check cache first
+            cached = self.cache.get("dhash", thumbnail_url)
+            if cached:
+                return cached
+            
+            # Download the thumbnail (synchronous; in a fully async context, use aiohttp + await)
+            import urllib.request
+            import urllib.error
+            with urllib.request.urlopen(thumbnail_url, timeout=5) as response:
+                img_data = response.read()
+            
+            # Load image and compute dhash
+            img = Image.open(io.BytesIO(img_data)).convert('L')  # Convert to grayscale
+            dhash_obj = imagehash.dhash(img)
+            dhash_str = str(dhash_obj)
+            
+            # Cache the result
+            self.cache.set("dhash", thumbnail_url, dhash_str)
+            return dhash_str
+            
         except Exception as e:
-            logger.warning(f"Failed to compute dhash for {url}: {e}")
+            logger.debug(f"Failed to compute dhash for {thumbnail_url}: {e}")
             return None
 
     def _get_embedding(self, text: str) -> Optional[List[float]]:

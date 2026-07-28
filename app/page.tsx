@@ -94,18 +94,21 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Editor Placeholder */}
+      {/* Editor */}
       <section id="editor" className="py-20 px-4 bg-surface">
         <div className="max-w-6xl mx-auto text-center">
           <h2 className="text-3xl font-bold text-foreground mb-4">
             Professional Editing Tools
           </h2>
           <p className="text-text-secondary mb-8 max-w-2xl mx-auto">
-            Fine-tune every detail. The editor is coming soon—for now, explore our AI planning features.
+            Fine-tune every detail with our powerful timeline editor. Import scripts, arrange clips, and render your final video.
           </p>
-          <div className="bg-white rounded-lg border border-surface-secondary p-12 text-text-tertiary">
-            Editor Preview (Vite/React editor will mount here in Next.js app)
-          </div>
+          <a
+            href="/editor"
+            className="inline-block px-8 py-3 bg-primary text-white font-semibold rounded-lg hover:opacity-90 transition"
+          >
+            Open Editor
+          </a>
         </div>
       </section>
 

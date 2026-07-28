@@ -1,0 +1,56 @@
+/* Scoped editor styling — all CSS in here is confined to .editor-boundary subtree */
+/* The editor was built for dark mode; these styles preserve that without affecting the marketing site */
+
+.editor-boundary {
+  /* Force dark theme inside the editor boundary via CSS cascade scope */
+  color-scheme: dark;
+  background: #1a1a1a;
+  color: #e0e0e0;
+  
+  /* All child elements inherit dark mode */
+  & * {
+    box-sizing: border-box;
+  }
+  
+  /* Light theme tokens from marketing site must NOT apply here */
+  --background: #1a1a1a;
+  --foreground: #e0e0e0;
+  --primary: #22c55e;
+  --secondary: #444;
+  --accent: #22c55e;
+  --muted: #666;
+  --muted-foreground: #999;
+}
+
+/* Import the editor's original CSS, scoped to .editor-boundary */
+.editor-boundary {
+  & {
+    /* App.tsx and components render here; their inline styles take precedence */
+    /* The index.css from Vite gets imported via the EditorApp component */
+    
+    /* Ensure nested elements don't break out of dark theme */
+    input, textarea, select, button {
+      background-color: #2a2a2a;
+      color: #e0e0e0;
+      border-color: #444;
+      
+      &:focus {
+        outline-color: #22c55e;
+      }
+    }
+    
+    /* Preserve editor's original interactive states */
+    a {
+      color: #22c55e;
+      
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+    
+    /* Timeline and player specific styles */
+    canvas {
+      background: #0a0a0a;
+    }
+  }
+}
