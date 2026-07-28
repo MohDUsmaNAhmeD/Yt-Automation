@@ -1,7 +1,8 @@
 import logging
 import difflib
-from typing import List, Dict, Any
-from directorai.core.models import Beat
+import asyncio
+from typing import List, Dict, Any, Optional
+from directorai.core.models import Beat, Caption
 
 logger = logging.getLogger(__name__)
 
@@ -20,22 +21,74 @@ class AudioAlignService:
 
     def transcribe_audio(self, audio_path: str) -> List[Dict[str, Any]]:
         """
-        Transcribes the audio file and returns segments with timestamps.
-        Each segment dict contains 'text', 'start', and 'end'.
+        Transcribes the audio file with word-level timestamps enabled.
+        Returns segments where each segment can contain word-level boundaries
+        in addition to 'text', 'start', and 'end' at the segment level.
         """
         model = self._load_model()
-        logger.info(f"Transcribing {audio_path}...")
+        logger.info(f"Transcribing {audio_path} with word-level timestamps...")
         
-        # word_timestamps=True works in newer whisper versions for better alignment, 
-        # but segment level is usually fine for our difflib approach.
-        result = model.transcribe(audio_path)
+        # word_timestamps=True enables per-word time boundaries inside each segment.
+        # This gives us real word boundaries instead of character-count interpolation.
+        result = model.transcribe(audio_path, word_timestamps=True)
         
         segments = result.get("segments", [])
         logger.info(f"Transcription complete. Found {len(segments)} segments.")
         return segments
 
+    def build_captions_from_transcript(
+        self, transcript_segments: List[Dict[str, Any]]
+    ) -> List[Caption]:
+        """
+        Builds Caption objects from Whisper transcript segments.
+        Uses word_timestamps if available; falls back to char-duration interpolation
+        if not present.
+        """
+        captions = []
+        
+        for seg in transcript_segments:
+            text = seg["text"].strip()
+            if not text:
+                continue
+            
+            seg_start = seg["start"]
+            seg_end = seg["end"]
+            
+            # Check if word_timestamps are present (newer Whisper versions).
+            if "words" in seg and seg["words"]:
+                # Use real word boundaries from Whisper.
+                for word_obj in seg["words"]:
+                    word_text = word_obj.get("word", "").strip()
+                    if word_text:
+                        captions.append(
+                            Caption(
+                                text=word_text,
+                                start_time=word_obj.get("start", seg_start),
+                                end_time=word_obj.get("end", seg_end),
+                            )
+                        )
+            else:
+                # Fallback: interpolate word timings across the segment duration.
+                words = text.split()
+                if not words:
+                    continue
+                seg_duration = seg_end - seg_start
+                word_duration = seg_duration / len(words)
+                
+                for i, word in enumerate(words):
+                    captions.append(
+                        Caption(
+                            text=word,
+                            start_time=seg_start + (i * word_duration),
+                            end_time=seg_start + ((i + 1) * word_duration),
+                        )
+                    )
+        
+        logger.info(f"Built {len(captions)} Caption objects from transcript")
+        return captions
+
     def generate_srt(self, transcript_segments: List[Dict[str, Any]], output_path: str):
-        """Converts Whisper transcript segments into 2-word SRT captions."""
+        """Converts transcript segments into 2-word SRT captions using real word boundaries."""
         def format_time(seconds: float) -> str:
             hours = int(seconds // 3600)
             minutes = int((seconds % 3600) // 60)
@@ -46,26 +99,20 @@ class AudioAlignService:
         srt_entries = []
         entry_idx = 1
 
-        for seg in transcript_segments:
-            text = seg["text"].strip()
-            if not text:
+        captions = self.build_captions_from_transcript(transcript_segments)
+        
+        # Group captions into 2-word chunks for readability.
+        for i in range(0, len(captions), 2):
+            chunk_captions = captions[i:i+2]
+            if not chunk_captions:
                 continue
-            words = text.split()
-            if not words:
-                continue
-
-            seg_start = seg["start"]
-            seg_end = seg["end"]
-            seg_duration = seg_end - seg_start
-            word_duration = seg_duration / max(1, len(words))
-
-            # Split into 2-word chunks
-            for i in range(0, len(words), 2):
-                chunk = " ".join(words[i:i+2])
-                chunk_start = seg_start + i * word_duration
-                chunk_end = seg_start + min(i + 2, len(words)) * word_duration
-                srt_entries.append((entry_idx, chunk_start, chunk_end, chunk))
-                entry_idx += 1
+            
+            chunk_text = " ".join([c.text for c in chunk_captions])
+            chunk_start = chunk_captions[0].start_time
+            chunk_end = chunk_captions[-1].end_time
+            
+            srt_entries.append((entry_idx, chunk_start, chunk_end, chunk_text))
+            entry_idx += 1
 
         with open(output_path, "w", encoding="utf-8") as f:
             for idx, start, end, text in srt_entries:

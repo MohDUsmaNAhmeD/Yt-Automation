@@ -1,0 +1,34 @@
+{
+  "name": "makie",
+  "version": "0.1.0",
+  "description": "AI-powered video editing and automation platform",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "16.0.0",
+    "react": "19.0.0-rc-aadef3589",
+    "react-dom": "19.0.0-rc-aadef3589",
+    "supabase": "^1.140.0",
+    "@supabase/auth-helpers-nextjs": "^0.7.5",
+    "@supabase/auth-ui-react": "^0.4.7",
+    "@supabase/auth-ui-shared": "^0.1.8",
+    "swr": "^2.2.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3",
+    "@types/node": "^20.10.6",
+    "@types/react": "^18.2.45",
+    "@types/react-dom": "^18.2.18",
+    "eslint": "^8.56.0",
+    "eslint-config-next": "16.0.0",
+    "tailwindcss": "^4.0.0-alpha.17",
+    "postcss": "^8.4.32",
+    "autoprefixer": "^10.4.16"
+  }
+}

@@ -1,6 +1,7 @@
 import json
 import os
 import hashlib
+import asyncio
 from typing import Optional, Any
 from directorai.infrastructure.config import get_settings
 
@@ -44,6 +45,16 @@ class LocalFileCache:
         except IOError as e:
             # Non-fatal, just log in a real system
             pass
+
+    async def get_async(self, namespace: str, key: str) -> Optional[Any]:
+        """Async wrapper around get() — runs in executor so it doesn't block the event loop."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self.get, namespace, key)
+
+    async def set_async(self, namespace: str, key: str, value: Any) -> None:
+        """Async wrapper around set() — runs in executor so it doesn't block the event loop."""
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self.set, namespace, key, value)
 
 # Global cache instance
 _cache_instance = None

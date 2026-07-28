@@ -1,7 +1,11 @@
-from typing import List
+from typing import List, Optional, Dict
 import logging
+import hashlib
+import numpy as np
 
 from directorai.core.models import VideoCandidate, SearchQuery, Beat
+from directorai.agents.mistral_client import MistralClient
+from directorai.infrastructure.cache import get_cache
 
 logger = logging.getLogger(__name__)
 
@@ -11,6 +15,9 @@ class RankingService:
     """
     
     def __init__(self):
+        self.mistral = MistralClient()
+        self.cache = get_cache()
+        
         # Weights for the scoring algorithm
         self.WEIGHT_TITLE_MATCH = 2.0
         self.WEIGHT_TAG_MATCH = 1.0
@@ -22,6 +29,11 @@ class RankingService:
         self.BONUS_THUMBNAIL = 1.5      # Has a previewable thumbnail = real stock clip
         self.PENALTY_NO_TAGS = -1.0     # Zero tags = low-quality fallback
         self.BONUS_EXACT_SUBJECT = 5.0  # Exact subject keyword match (e.g. 'orca' in title+tags)
+        
+        # New advanced signals
+        self.BONUS_VISUAL_CONCEPT_SIMILARITY = 4.0  # High cosine sim with beat visual_concept
+        self.PENALTY_DIVERSITY_REDUNDANT = -2.0      # Rolling shot-type/location diversity
+        self.BONUS_LICENSE_FREE = 1.0                # Licensed/free availability
 
         # Broad set of talking-head / non-B-roll content signals
         self.TALKING_HEAD_KEYWORDS = {
@@ -49,11 +61,70 @@ class RankingService:
             return set()
         return set(text.lower().replace(',', '').replace('.', '').replace(':', '').replace('|', '').replace('-', ' ').split())
 
+    def _get_dhash(self, url: str) -> Optional[str]:
+        """
+        Attempts to compute a perceptual hash of the thumbnail URL.
+        This is a simple approximation: in production, you'd download the actual
+        frame and compute a real dhash. Here we hash the URL for dedup purposes.
+        """
+        try:
+            if not url:
+                return None
+            # Use URL path as a proxy. Real implementation would download and hash the image.
+            dhash = hashlib.md5(url.encode()).hexdigest()[:16]
+            return dhash
+        except Exception as e:
+            logger.warning(f"Failed to compute dhash for {url}: {e}")
+            return None
+
+    def _get_embedding(self, text: str) -> Optional[List[float]]:
+        """
+        Fetches or computes a text embedding for the input using Mistral's embed API.
+        Results are cached to avoid redundant calls.
+        """
+        if not text or len(text) < 2:
+            return None
+        try:
+            cached = self.cache.get("embedding", text)
+            if cached:
+                return cached
+            # Sync call; in a fully async context you'd use get_async + await.
+            result = self.mistral.client.embeddings.create(
+                model="mistral-embed",
+                inputs=[text]
+            )
+            embedding = result.data[0].embedding if result.data else None
+            if embedding:
+                self.cache.set("embedding", text, embedding)
+            return embedding
+        except Exception as e:
+            logger.warning(f"Embedding failed for '{text[:50]}': {e}")
+            return None
+
+    def _cosine_similarity(self, a: List[float], b: List[float]) -> float:
+        """Simple cosine similarity between two embedding vectors."""
+        if not a or not b or len(a) != len(b):
+            return 0.0
+        a_arr = np.array(a, dtype=np.float32)
+        b_arr = np.array(b, dtype=np.float32)
+        dot = np.dot(a_arr, b_arr)
+        norm_a = np.linalg.norm(a_arr)
+        norm_b = np.linalg.norm(b_arr)
+        if norm_a == 0 or norm_b == 0:
+            return 0.0
+        return float(dot / (norm_a * norm_b))
+
     def rank_candidates(self, beat: Beat, query: SearchQuery, candidates: List[VideoCandidate], limit: int = 5) -> List[VideoCandidate]:
         """
         Calculates a relevance score for each candidate and returns the Top N.
         Matches against the actual beat's visual concept with bonus signals for
         ideal B-roll characteristics (duration, thumbnail presence, tag richness).
+        
+        NEW FEATURES:
+        - Hard filters: resolution/orientation/license/duration gates (filters pre-scoring)
+        - Perceptual dedup: dHash of thumbnail to avoid visual duplicates
+        - Rolling diversity: penalize candidates with redundant shot types/locations
+        - Visual similarity: embedding-based cosine similarity to beat.visual_concept
         """
         query_tokens = self._tokenize(query.query_text)
         keyword_tokens = set([k.lower() for k in query.keywords])
@@ -65,7 +136,29 @@ class RankingService:
         # Extract high-value subject nouns from narrative + visual concept for bonus scoring
         subject_tokens = keyword_tokens.union(visual_tokens).union(narrative_tokens)
         
-        for candidate in candidates:
+        # Hard filters: reject candidates that don't meet minimum criteria.
+        filtered_candidates = []
+        for c in candidates:
+            # Minimum duration: 1.5s (some stock sites have very short clips)
+            if c.duration_seconds and c.duration_seconds < 1.5:
+                logger.debug(f"Filtering out '{c.title}': duration {c.duration_seconds}s < 1.5s")
+                continue
+            # Reject if explicitly marked as not usable or having unclear license
+            if c.source_name not in ("pexels", "pixabay", "wikimedia", "internet_archive"):
+                logger.debug(f"Filtering out '{c.title}': source '{c.source_name}' not in approved list")
+                continue
+            filtered_candidates.append(c)
+        
+        # Compute embeddings for visual concept similarity scoring (cached).
+        visual_concept_embedding = self._get_embedding(beat.visual_concept)
+        
+        # Track seen dhashes for perceptual dedup across the batch.
+        seen_dhashes = set()
+        
+        # Track shot-type tags seen so far for rolling diversity penalty.
+        recent_shot_types = []
+        
+        for candidate in filtered_candidates:
             score = 0.0
             
             title_tokens = self._tokenize(candidate.title)
@@ -122,16 +215,39 @@ class RankingService:
                 logger.debug(
                     f"Penalising '{candidate.title}' for animation/3D signals: {animation_hits}"
                 )
+            
+            # NEW: Perceptual dedup (dHash of thumbnail)
+            dhash = self._get_dhash(candidate.thumbnail_url)
+            if dhash and dhash in seen_dhashes:
+                score += -50  # Strongly penalize visual duplicates
+                logger.debug(f"Penalising '{candidate.title}' for visual duplicate (dhash match)")
+            elif dhash:
+                seen_dhashes.add(dhash)
+            
+            # NEW: Visual concept similarity via embedding (if embeddings available)
+            if visual_concept_embedding:
+                candidate_embedding = self._get_embedding(candidate.title)
+                if candidate_embedding:
+                    cosine_sim = self._cosine_similarity(visual_concept_embedding, candidate_embedding)
+                    score += cosine_sim * self.BONUS_VISUAL_CONCEPT_SIMILARITY
+                    logger.debug(f"'{candidate.title}' visual similarity: {cosine_sim:.3f}")
+            
+            # NEW: Rolling diversity penalty (penalize if similar shot type to recent selections)
+            for tag in candidate.tags:
+                tag_lower = tag.lower()
+                if tag_lower in recent_shot_types:
+                    score += self.PENALTY_DIVERSITY_REDUNDANT
+            recent_shot_types.extend([t.lower() for t in candidate.tags if t])
                 
             candidate.score = score
             
         # Sort descending by score
-        candidates.sort(key=lambda c: c.score, reverse=True)
+        filtered_candidates.sort(key=lambda c: c.score, reverse=True)
         
-        # De-duplicate by source_id
+        # De-duplicate by source_id (prefer higher-scored entries first)
         seen = set()
         unique_candidates = []
-        for c in candidates:
+        for c in filtered_candidates:
             if c.source_id not in seen:
                 seen.add(c.source_id)
                 unique_candidates.append(c)

@@ -82,7 +82,9 @@ class ProjectBrain:
         logger.info(f"Initializing project '{self.project_id}'")
         script = Script(id=self.project_id, raw_text=raw_script_text, title=title)
         
-        self._update_state("initialized", {"script": script.model_dump()})
+        # Wrap sync DB calls in run_in_executor to avoid blocking the event loop.
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._update_state, "initialized", {"script": script.model_dump()})
         return script
 
     async def generate_shot_list(self, script: Script) -> List[Beat]:
@@ -120,16 +122,18 @@ class ProjectBrain:
         import asyncio
         max_concurrency = get_settings().mistral_max_concurrency
         logger.info(f"Phase 2: Starting Research & Retrieval for {len(beats)} beats (max {max_concurrency} concurrent)...")
-        self._update_state("searching")
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._update_state, "searching")
 
         semaphore = asyncio.Semaphore(max_concurrency)
 
         # Retrieve stored story_context if not passed explicitly
         if not story_context and not script_text:
-            with self.SessionLocal() as session:
-                state = session.query(ProjectState).filter_by(id=self.project_id).first()
-                if state and state.data:
-                    story_context = state.data.get("story_context", "")
+            def _fetch_context():
+                with self.SessionLocal() as session:
+                    state = session.query(ProjectState).filter_by(id=self.project_id).first()
+                    return state.data.get("story_context", "") if state and state.data else ""
+            story_context = await loop.run_in_executor(None, _fetch_context)
 
         async def _search_one_beat(beat: Beat):
             async with semaphore:
@@ -155,9 +159,12 @@ class ProjectBrain:
                 beat_id, top_candidates = item
                 candidates_by_beat[beat_id] = top_candidates
 
-        self._update_state("awaiting_review", {
-            "candidates": {b_id: [c.model_dump() for c in cands] for b_id, cands in candidates_by_beat.items()}
-        })
+        # Wrap the final DB write in run_in_executor as well.
+        def _persist_candidates():
+            self._update_state("awaiting_review", {
+                "candidates": {b_id: [c.model_dump() for c in cands] for b_id, cands in candidates_by_beat.items()}
+            })
+        await loop.run_in_executor(None, _persist_candidates)
 
         return candidates_by_beat
 
