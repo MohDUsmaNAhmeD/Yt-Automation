@@ -107,6 +107,16 @@ class TimelineClip(BaseModel):
     timeline_start: float
     timeline_end: float
     track: str = "video"
+    transition_in: Optional[Transition] = Field(
+        default=None,
+        description=(
+            "Transition from the previous clip into this one. None means a hard cut. "
+            "When set, (out_point - in_point) is longer than the timeline slot by the "
+            "transition duration: that extra material is the handle the crossfade "
+            "consumes, so adding a transition never shortens the timeline or desyncs "
+            "the voiceover."
+        )
+    )
 
 class Timeline(BaseModel):
     """Internal Domain model for the overall assembled timeline."""
